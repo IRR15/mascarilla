@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reconocimiento de Mascarilla</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+  <style>
+    body { font-family: Arial, sans-serif; text-align: center; }
+    video { border: 1px solid black; }
+    button { margin: 5px; padding: 10px 20px; }
+    .counter { font-size: 18px; margin: 10px 0; }
+  </style>
+</head>
+<body>
+  <h1>Reconocimiento de Mascarilla</h1>
+  <video id="video" width="320" height="240" autoplay></video>
+  <br>
+  <button id="btnMask">Con Mascarilla</button>
+  <button id="btnNoMask">Sin Mascarilla</button>
+  <button id="btnTrain">Entrenar Modelo</button>
+  <p class="counter" id="maskCount">Con Mascarilla: 0</p>
+  <p class="counter" id="noMaskCount">Sin Mascarilla: 0</p>
+  <p id="result">Resultado: </p>
+
+  <script>
+    // Elementos DOM
+    const video = document.getElementById('video');
+    const maskCountDisplay = document.getElementById('maskCount');
+    const noMaskCountDisplay = document.getElementById('noMaskCount');
+    const result = document.getElementById('result');
+    const btnMask = document.getElementById('btnMask');
+    const btnNoMask = document.getElementById('btnNoMask');
+    const btnTrain = document.getElementById('btnTrain');
+
+    // Variables para datos y modelo
+    const data = { xs: [], ys: [] };
+    let model;
+    let runningPrediction = false;
+    let frameCount = 0;
+
+    // Contadores
+    let maskCount = 0;
+    let noMaskCount = 0;
+
+    // Inicializa la cámara
+    async function setupCamera() {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      video.srcObject = stream;
+    }
+
+    setupCamera();
+
+    // Captura el frame directamente desde el video
+    function getFrameFromVideo() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 240;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      return tf.browser.fromPixels(canvas).resizeNearestNeighbor([64, 64]).toFloat().div(255).expandDims();
+    }
+
+    // Etiquetar datos
+    btnMask.addEventListener('click', () => {
+      const img = getFrameFromVideo();
+      data.xs.push(img);
+      data.ys.push(1); // Etiqueta 1 para "Con Mascarilla"
+      maskCount++;
+      maskCountDisplay.textContent = `Con Mascarilla: ${maskCount}`;
+      console.log('Imagen con mascarilla añadida.');
+    });
+
+    btnNoMask.addEventListener('click', () => {
+      const img = getFrameFromVideo();
+      data.xs.push(img);
+      data.ys.push(0); // Etiqueta 0 para "Sin Mascarilla"
+      noMaskCount++;
+      noMaskCountDisplay.textContent = `Sin Mascarilla: ${noMaskCount}`;
+      console.log('Imagen sin mascarilla añadida.');
+    });
+
+    // Entrenar el modelo
+    btnTrain.addEventListener('click', async () => {
+      if (data.xs.length < 2) {
+        alert('Necesitas más datos para entrenar.');
+        return;
+      }
+
+      const xs = tf.concat(data.xs);
+      const ys = tf.tensor(data.ys);
+
+      // Definir el modelo
+      model = tf.sequential();
+      model.add(tf.layers.conv2d({ inputShape: [64, 64, 3], kernelSize: 3, filters: 16, activation: 'relu' }));
+      model.add(tf.layers.maxPooling2d({ poolSize: 2 }));
+      model.add(tf.layers.flatten());
+      model.add(tf.layers.dense({ units: 32, activation: 'relu' }));
+      model.add(tf.layers.dense({ units: 1, activation: 'sigmoid' }));
+
+      model.compile({ optimizer: 'adam', loss: 'binaryCrossentropy', metrics: ['accuracy'] });
+
+      console.log('Entrenando modelo...');
+      await model.fit(xs, ys, { epochs: 10 });
+      alert('Entrenamiento completado.');
+
+      startRealTimePrediction(); // Inicia la predicción en tiempo real
+    });
+
+    // Predicción en tiempo real
+    function startRealTimePrediction() {
+      if (!model) {
+        alert('Primero debes entrenar el modelo.');
+        return;
+      }
+
+      if (runningPrediction) return; // Evita iniciar múltiples bucles
+      runningPrediction = true;
+
+      async function predictFrame() {
+        if (!runningPrediction) return;
+
+        frameCount++;
+        if (frameCount % 10 !== 0) {
+          // Procesar solo 1 de cada 10 frames para reducir carga
+          requestAnimationFrame(predictFrame);
+          return;
+        }
+
+        try {
+          const img = getFrameFromVideo();
+          const prediction = await model.predict(img).data();
+
+          result.textContent = `Resultado: ${prediction[0] > 0.5 ? 'Con Mascarilla' : 'Sin Mascarilla'}`;
+          img.dispose(); // Libera memoria del tensor
+        } catch (error) {
+          console.error("Error durante la predicción:", error);
+          runningPrediction = false;
+        }
+
+        requestAnimationFrame(predictFrame); // Llama al siguiente frame
+      }
+
+      predictFrame(); // Inicia la predicción en bucle
+    }
+
+    // Detener predicciones en tiempo real (opcional)
+    window.addEventListener('beforeunload', () => {
+      runningPrediction = false; // Detiene el bucle al cerrar la página
+    });
+  </script>
+</body>
+</html>
